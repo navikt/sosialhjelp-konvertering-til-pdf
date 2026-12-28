@@ -1,0 +1,95 @@
+name: Verify sample file conversion
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build image
+        run: docker build --pull --tag gotenberg-samples:test .
+
+      - name: Start container and wait for health
+        run: |
+          docker run --detach \
+            --name gotenberg-samples \
+            --publish 127.0.0.1:3000:3000 \
+            gotenberg-samples:test
+
+          curl --fail --silent --show-error \
+            --retry 30 \
+            --retry-delay 2 \
+            --retry-all-errors \
+            --retry-max-time 90 \
+            --max-time 3 \
+            --output /dev/null \
+            http://127.0.0.1:3000/health
+
+      - name: Convert sample files
+        run: |
+          out="$RUNNER_TEMP/samples"
+          mkdir -p "$out"
+          failed=0
+
+          for file in sample_files/*; do
+            name="$(basename "$file")"
+            result="$out/$name.pdf"
+
+            status="$(curl --silent --show-error \
+              --max-time 120 \
+              --form "files=@$file" \
+              --write-out '%{http_code}' \
+              --output "$result" \
+              http://127.0.0.1:3000/forms/libreoffice/convert || true)"
+
+            case "${name,,}" in
+              *.heic|*.heif) unsupported=1 ;;
+              *) unsupported=0 ;;
+            esac
+
+            if [[ "$unsupported" == 1 ]]; then
+              if [[ "$status" == '200' ]]; then
+                echo "::error file=$file::Format is now converted, update the test expectation"
+                failed=1
+              else
+                echo "OK: $name is rejected as expected (HTTP $status)"
+              fi
+            elif [[ "$status" != '200' ]]; then
+              echo "::error file=$file::Conversion failed with HTTP status $status"
+              cat "$result" 2>/dev/null || true
+              failed=1
+            elif [[ "$(head -c 5 "$result")" != '%PDF-' ]]; then
+              echo "::error file=$file::Response is not a PDF"
+              failed=1
+            else
+              echo "OK: $name ($(stat -c %s "$result") bytes)"
+            fi
+          done
+
+          exit "$failed"
+
+      - name: Print container logs on failure
+        if: failure()
+        run: |
+          if docker container inspect gotenberg-samples > /dev/null 2>&1; then
+            docker logs gotenberg-samples
+          fi
+
+      - name: Remove container
+        if: always()
+        run: |
+          if docker container inspect gotenberg-samples > /dev/null 2>&1; then
+            docker rm --force gotenberg-samples
+          fi
