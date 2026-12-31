@@ -1,3 +1,3 @@
-FROM gotenberg/gotenberg:9.16.0-libreoffice@sha256:688e1574bc4506aef9d4b9dafbbbbdee33f5e6e8b8684e212559675f67a38467
+FROM gotenberg/gotenberg:9.17.1-libreoffice@sha256:c2f555e834bebc3a51602d0a6911002880576a0b86b35424f28b39635edf7864
 
 CMD ["gotenberg", "--api-disable-health-check-route-telemetry", "--libreoffice-auto-start", "--webhook-disable"]
